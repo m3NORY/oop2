@@ -1,0 +1,203 @@
+from dataclasses import dataclass, field, asdict
+from typing import Protocol, TypeVar
+import json
+import os
+
+
+
+
+@dataclass(order=True)
+class User:
+    name: str
+    id: int = field(compare=False)
+    login: str = field(compare=False)
+    password: str = field(compare=False, repr=False)
+    email: str = field(default="", compare=False)
+    address: str = field(default="", compare=False)
+
+
+
+T = TypeVar("T")
+
+
+class IDataRepository(Protocol[T]):
+
+    def get_all(self):
+        ...
+
+    def get_by_id(self, id: int):
+        ...
+
+    def add(self, item: T):
+        ...
+
+    def update(self, item: T):
+        ...
+
+    def delete(self, item: T):
+        ...
+
+
+class IUserRepository(IDataRepository[User], Protocol):
+
+    def get_by_login(self, login: str) -> User | None:
+        ...
+
+
+
+class DataRepository:
+
+    def __init__(self, filename):
+        self.filename = filename
+
+    def get_all(self):
+        if not os.path.exists(self.filename):
+            return []
+
+        with open(self.filename, "r", encoding="utf-8") as file:
+            data = json.load(file)
+
+        return [User(**item) for item in data]
+
+    def get_by_id(self, id):
+        for user in self.get_all():
+            if user.id == id:
+                return user
+        return None
+
+    def add(self, item):
+        users = self.get_all()
+        users.append(item)
+        self.save(users)
+
+    def update(self, item):
+        users = self.get_all()
+
+        for i in range(len(users)):
+            if users[i].id == item.id:
+                users[i] = item
+
+        self.save(users)
+
+    def delete(self, item):
+        users = self.get_all()
+        users = [user for user in users if user.id != item.id]
+        self.save(users)
+
+    def save(self, users):
+        data = [asdict(user) for user in users]
+
+        with open(self.filename, "w", encoding="utf-8") as file:
+            json.dump(data, file, ensure_ascii=False, indent=4)
+
+
+class UserRepository:
+
+    def __init__(self, repository):
+        self.repository = repository
+
+    def get_all(self):
+        return self.repository.get_all()
+
+    def get_by_id(self, id):
+        return self.repository.get_by_id(id)
+
+    def add(self, user):
+        self.repository.add(user)
+
+    def update(self, user):
+        self.repository.update(user)
+
+    def delete(self, user):
+        self.repository.delete(user)
+
+    def get_by_login(self, login):
+        for user in self.get_all():
+            if user.login == login:
+                return user
+        return None
+
+
+
+class AuthService:
+
+    def __init__(self, repository):
+        self.repository = repository
+        self.current_user = None
+
+        if os.path.exists("session.json"):
+            with open("session.json", "r", encoding="utf-8") as file:
+                data = json.load(file)
+
+            self.current_user = repository.get_by_id(data["id"])
+
+    def sign_in(self, user):
+        self.current_user = user
+
+        with open("session.json", "w", encoding="utf-8") as file:
+            json.dump({"id": user.id}, file)
+
+        print("Пользователь авторизован!")
+
+    def sign_out(self, user):
+        self.current_user = None
+
+        if os.path.exists("session.json"):
+            os.remove("session.json")
+
+        print("Выход выполнен!")
+
+    @property
+    def is_authorized(self):
+        return self.current_user is not None
+
+
+
+repository = DataRepository("users.json")
+user_repository = UserRepository(repository)
+auth = AuthService(user_repository)
+
+
+if user_repository.get_by_login("ivan") is None:
+    user = User(
+        id=1,
+        name="Иван",
+        login="ivan",
+        password="12345",
+        email="ivan@mail.ru",
+        address="Москва"
+    )
+
+    user_repository.add(user)
+    print("Пользователь добавлен")
+
+
+user = user_repository.get_by_id(1)
+
+if user:
+    user.name = "Иван Иванов"
+    user.email = "new@mail.ru"
+    user_repository.update(user)
+    print("Данные пользователя изменены")
+
+
+login = input("Введите логин: ")
+password = input("Введите пароль: ")
+
+user = user_repository.get_by_login(login)
+
+if user and user.password == password:
+    auth.sign_in(user)
+else:
+    print("Неверный логин или пароль")
+
+
+if auth.is_authorized:
+    print("Текущий пользователь:", auth.current_user.name)
+
+users = user_repository.get_all()
+users.sort()
+
+print("\nСписок пользователей:")
+for user in users:
+    print(user.name)
