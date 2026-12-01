@@ -1,0 +1,310 @@
+
+import json
+import logging
+from abc import ABC, abstractmethod
+
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(message)s",
+    handlers=[
+        logging.FileHandler("log.txt", encoding="utf-8"),
+        logging.StreamHandler()
+    ]
+)
+
+logger = logging.getLogger()
+
+
+class Command(ABC):
+
+    @abstractmethod
+    def execute(self):
+        pass
+
+    @abstractmethod
+    def undo(self):
+        pass
+
+
+class TypeCharCommand(Command):
+
+    def __init__(self, char):
+        self.char = char
+
+    def execute(self):
+        logger.info(self.char)
+
+    def undo(self):
+        print("\b \b", end="", flush=True)
+
+
+class VolumeUpCommand(Command):
+
+    def execute(self):
+        logger.info("volume increased +20%")
+
+    def undo(self):
+        logger.info("volume decreased -20%")
+
+
+class VolumeDownCommand(Command):
+
+    def execute(self):
+        logger.info("volume decreased -20%")
+
+    def undo(self):
+        logger.info("volume increased +20%")
+
+
+class MediaPlayerCommand(Command):
+
+    def execute(self):
+        logger.info("media player launched")
+
+    def undo(self):
+        logger.info("media player closed")
+
+class Keyboard:
+
+    def __init__(self):
+        self.keys = {}
+        self.undo_stack = []
+        self.redo_stack = []
+
+    def set_key(self, key, command):
+        self.keys[key] = command
+        logger.info("Key assigned: " + key)
+
+    def press(self, key):
+
+        if key not in self.keys:
+            logger.info("Unknown key: " + key)
+            return
+
+        command = self.keys[key]
+
+        command.execute()
+
+        self.undo_stack.append(command)
+
+        self.redo_stack.clear()
+
+    def undo(self):
+
+        if len(self.undo_stack) == 0:
+            logger.info("Nothing to undo")
+            return
+
+        command = self.undo_stack.pop()
+
+        command.undo()
+
+        self.redo_stack.append(command)
+
+        logger.info("Undo")
+
+    def redo(self):
+
+        if len(self.redo_stack) == 0:
+            logger.info("Nothing to redo")
+            return
+
+        command = self.redo_stack.pop()
+
+        command.execute()
+
+        self.undo_stack.append(command)
+
+        logger.info("Redo")
+
+    def get_keys(self):
+        return self.keys
+
+
+
+class CommandSerializer:
+
+    @staticmethod
+    def to_dict(command):
+
+        if isinstance(command, TypeCharCommand):
+            return {
+                "type": "TypeCharCommand",
+                "symbol": command.char
+            }
+
+        elif isinstance(command, VolumeUpCommand):
+            return {
+                "type": "VolumeUpCommand"
+            }
+
+        elif isinstance(command, VolumeDownCommand):
+            return {
+                "type": "VolumeDownCommand"
+            }
+
+        elif isinstance(command, MediaPlayerCommand):
+            return {
+                "type": "MediaPlayerCommand"
+            }
+
+    @staticmethod
+    def from_dict(data):
+
+        command_type = data["type"]
+
+        commands = {
+            "TypeCharCommand": lambda: TypeCharCommand(data["symbol"]),
+            "VolumeUpCommand": lambda: VolumeUpCommand(),
+            "VolumeDownCommand": lambda: VolumeDownCommand(),
+            "MediaPlayerCommand": lambda: MediaPlayerCommand()
+        }
+
+        if command_type not in commands:
+            raise ValueError("Unknown command type")
+
+        return commands[command_type]()
+
+
+
+class IFileStorage(ABC):
+
+    @abstractmethod
+    def save(self, data, filepath):
+        pass
+
+    @abstractmethod
+    def load(self, filepath):
+        pass
+
+
+class JsonStorage(IFileStorage):
+
+    def save(self, data, filepath):
+
+        with open(filepath, "w", encoding="utf-8") as file:
+            json.dump(data, file, ensure_ascii=False, indent=4)
+
+    def load(self, filepath):
+
+        with open(filepath, "r", encoding="utf-8") as file:
+            return json.load(file)
+
+
+class TextStorage(IFileStorage):
+
+    def save(self, data, filepath):
+
+        with open(filepath, "w", encoding="utf-8") as file:
+            for key, command in data.items():
+                file.write(key + "|" + json.dumps(command) + "\n")
+
+    def load(self, filepath):
+
+        data = {}
+
+        with open(filepath, "r", encoding="utf-8") as file:
+            for line in file:
+                key, command = line.strip().split("|", 1)
+                data[key] = json.loads(command)
+
+        return data
+
+
+
+class KeyboardStateSaver:
+
+    def __init__(self, storage):
+        self.storage = storage
+
+    def save(self, keyboard, filepath):
+
+        data = {}
+
+        for key, command in keyboard.get_keys().items():
+            data[key] = CommandSerializer.to_dict(command)
+
+        self.storage.save(data, filepath)
+
+        logger.info("Keyboard settings saved")
+
+    def load(self, keyboard, filepath):
+
+        data = self.storage.load(filepath)
+
+        keyboard.keys.clear()
+
+        for key, command_data in data.items():
+            keyboard.keys[key] = CommandSerializer.from_dict(
+                command_data
+            )
+
+        logger.info("Keyboard settings loaded")
+
+
+def main():
+
+    keyboard = Keyboard()
+
+    keyboard.set_key("a", TypeCharCommand("a"))
+    keyboard.set_key("b", TypeCharCommand("b"))
+    keyboard.set_key("c", TypeCharCommand("c"))
+
+    keyboard.set_key("ctrl++", VolumeUpCommand())
+    keyboard.set_key("ctrl+-", VolumeDownCommand())
+    keyboard.set_key("ctrl+p", MediaPlayerCommand())
+
+    print("\n Выполнение команд ")
+
+    keyboard.press("a")
+    keyboard.press("b")
+    keyboard.press("c")
+
+    print("\n Отмена ")
+
+    keyboard.undo()
+    keyboard.undo()
+
+    print("\n Повтор ")
+
+    keyboard.redo()
+
+    keyboard.set_key("a", TypeCharCommand("d"))
+
+    print("\n Новые команды ")
+
+    keyboard.press("ctrl++")
+    keyboard.press("ctrl+-")
+    keyboard.press("ctrl+p")
+    keyboard.press("a")
+
+    keyboard.undo()
+    keyboard.undo()
+
+    print("\n--- Сохранение ---")
+
+    saver = KeyboardStateSaver(JsonStorage())
+
+    saver.save(keyboard, "keyboard.json")
+
+    new_keyboard = Keyboard()
+
+
+    saver.load(new_keyboard, "keyboard.json")
+
+    print("\n--- Проверка восстановленных настроек ---")
+
+    new_keyboard.press("a")
+    new_keyboard.press("ctrl+p")
+
+
+    text_saver = KeyboardStateSaver(TextStorage())
+
+    text_saver.save(keyboard, "keyboard.txt")
+
+    print("\nПрограмма завершена.")
+
+
+if __name__ == "__main__":
+    main()
